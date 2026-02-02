@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sistema de Remitos Nube</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.17.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.17.1/firebase-firestore-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.17.1/firebase-storage-compat.js"></script>
+    
+    <style>
+        :root { --primary: #2563eb; --success: #16a34a; --bg: #f8fafc; }
+        body { font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); margin: 0; padding: 20px; display: flex; flex-direction: column; gap: 20px; }
+        .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+        @media (max-width: 768px) { .grid { grid-template-columns: 1fr; } }
+        
+        .card { background: white; padding: 25px; border-radius: 12px; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1); }
+        h2 { margin-top: 0; color: #1e293b; border-bottom: 2px solid #e2e8f0; padding-bottom: 10px; }
+        
+        label { display: block; margin: 12px 0 5px; font-weight: 600; font-size: 14px; }
+        input, textarea { width: 100%; padding: 10px; border: 1px solid #cbd5e1; border-radius: 6px; box-sizing: border-box; }
+        
+        button { width: 100%; padding: 12px; margin-top: 20px; border: none; border-radius: 6px; cursor: pointer; font-weight: bold; transition: 0.2s; }
+        .btn-main { background: var(--primary); color: white; }
+        .btn-main:hover { background: #1d4ed8; }
+        
+        .remito-item { background: #fff; border: 1px solid #e2e8f0; padding: 15px; border-radius: 8px; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; }
+        .btn-ver { background: var(--success); color: white; width: auto; padding: 8px 15px; margin: 0; }
+    </style>
+</head>
+<body>
+
+<div class="grid">
+    <div class="card">
+        <h2>📝 Nuevo Remito</h2>
+        <label>Nro de Remito</label>
+        <input type="text" id="nro" placeholder="Ej: 0001-45">
+        
+        <label>Cliente</label>
+        <input type="text" id="cliente" placeholder="Nombre del cliente">
+        
+        <label>Detalle de Mercadería</label>
+        <textarea id="detalle" rows="5" placeholder="Cant. | Descripción..."></textarea>
+        
+        <button class="btn-main" onclick="procesarRemito()" id="btnGuardar">Guardar en la Nube</button>
+    </div>
+
+    <div class="card">
+        <h2>📂 Historial (Nube)</h2>
+        <div id="listaRemitos">Cargando archivos...</div>
+    </div>
+</div>
+
+<script>
+    // --- CONFIGURACIÓN FIREBASE (REEMPLAZA CON TUS DATOS) ---
+    const firebaseConfig = {
+        apiKey: "TU_API_KEY",
+        authDomain: "TU_PROYECTO.firebaseapp.com",
+        projectId: "TU_PROYECTO",
+        storageBucket: "TU_PROYECTO.appspot.com",
+        messagingSenderId: "TU_ID",
+        appId: "TU_APP_ID"
+    };
+    // -------------------------------------------------------
+
+    firebase.initializeApp(firebaseConfig);
+    const db = firebase.firestore();
+    const storage = firebase.storage();
+
+    async function procesarRemito() {
+        const btn = document.getElementById('btnGuardar');
+        const nro = document.getElementById('nro').value;
+        const cliente = document.getElementById('cliente').value;
+        const detalle = document.getElementById('detalle').value;
+
+        if(!nro || !cliente) return alert("Completa Nro y Cliente");
+
+        btn.innerText = "Subiendo...";
+        btn.disabled = true;
+
+        try {
+            // 1. Crear PDF
+            const { jsPDF } = window.jspdf;
+            const doc = new jsPDF();
+            doc.setFontSize(20);
+            doc.text("REMITO DIGITAL", 105, 20, {align: 'center'});
+            doc.setFontSize(12);
+            doc.text(`Nro: ${nro}`, 20, 40);
+            doc.text(`Cliente: ${cliente}`, 20, 50);
+            doc.text(`Fecha: ${new Date().toLocaleDateString()}`, 20, 60);
+            doc.line(20, 65, 190, 65);
+            doc.text("Detalle:", 20, 75);
+            doc.text(detalle, 20, 85);
+            
+            const pdfBlob = doc.output('blob');
+
+            // 2. Subir a Storage
+            const ref = storage.ref(`remitos/remito_${nro}.pdf`);
+            await ref.put(pdfBlob);
+            const url = await ref.getDownloadURL();
+
+            // 3. Guardar en Firestore
+            await db.collection("remitos").add({
+                nro, cliente, url, fecha: new Date().toLocaleString()
+            });
+
+            alert("¡Guardado correctamente!");
+            document.getElementById('nro').value = '';
+            document.getElementById('cliente').value = '';
+            document.getElementById('detalle').value = '';
+            cargarLista();
+        } catch (e) {
+            console.error(e);
+            alert("Error al subir");
+        } finally {
+            btn.innerText = "Guardar en la Nube";
+            btn.disabled = false;
+        }
+    }
+
+    async function cargarLista() {
+        const div = document.getElementById('listaRemitos');
+        div.innerHTML = "Actualizando...";
+        const snap = await db.collection("remitos").orderBy("fecha", "desc").limit(10).get();
+        div.innerHTML = "";
+        snap.forEach(doc => {
+            const r = doc.data();
+            div.innerHTML += `
+                <div class="remito-item">
+                    <div>
+                        <strong>#${r.nro}</strong><br>
+                        <small>${r.cliente}</small>
+                    </div>
+                    <button class="btn-ver" onclick="window.open('${r.url}')">Abrir</button>
+                </div>`;
+        });
+    }
+
+    cargarLista();
+</script>
+</body>
+</html>
